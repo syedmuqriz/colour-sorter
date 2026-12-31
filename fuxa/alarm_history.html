@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alarm History</title>
+<link rel="stylesheet" href="tokens.css">
+<!--
+  Served by FUXA as a static file from _widgets/ and embedded in the Alarm
+  History view through a foreignObject.
+
+  It exists because FUXA's own table widget cannot do this job: the widget
+  accepts type "alarmsHistory", but the component only calls
+  startPollingAlarms() when the type is "alarms", so an alarmsHistory table
+  renders its header and then never issues a request. Confirmed by watching
+  the network: zero calls. The built-in alarm panel can show history, but only
+  from its own slide-up panel, not inside an operator view.
+
+  The data is FUXA's, not a copy: /api/alarmsHistory reads the `chronicle`
+  table in _appdata/alarms.fuxap.db. An acknowledgement writes acktime and
+  userack onto the existing row rather than removing it, so the record
+  survives both the acknowledgement and a restart of FUXA.
+
+  Every colour, size and spacing below comes from tokens.css, which the
+  generator writes from the same constants the SVG views use. This page used
+  to carry its own palette, and it had drifted: ACTIVE was painted in the
+  saturated fill red #b31b1b, which measures 3.74:1 on the table ground and
+  4.06:1 on a striped row -- under the 4.5:1 this project holds its own views
+  to. Status words now use the ink variants, which are checked by
+  test_daq_config.py.
+-->
+<style>
+  /* Column widths. The description is the only elastic column; everything
+     else is sized to its longest real content so a long alarm text cannot
+     squeeze the timestamps into two lines.
+
+     These were measured from a screenshot of the live table, not guessed.
+     The first set gave the seven fixed columns 980 px of the 1256 available
+     and left the description -- the only column anyone reads a sentence in
+     -- with 276, so every row wrapped to four or five lines and nine
+     entries of forty-nine fitted on screen. The fixed columns are now sized
+     to their actual content: a timestamp is 14 characters, BY has never
+     held anything but an em dash, and the priority and status words are
+     short. That returns about 230 px to the description. */
+  col.ts { width: 140px; }
+  col.by { width: 70px; }
+  col.pri { width: 95px; }
+  col.st { width: 120px; }
+  col.grp { width: 85px; }
+  .st-word { font-weight: var(--fw-bold); white-space: nowrap; }
+  .st-word.N { color: var(--red-ink); }
+  .st-word.NF { color: var(--dim); }
+  .st-word.NA { color: var(--blue-ink); }
+  .desc b { font-weight: var(--fw-bold); }
+  .desc span { color: var(--dim); }
+  .count { font-weight: var(--fw-bold); }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <label for="range">SHOW</label>
+  <select id="range">
+    <option value="1">Last 24 hours</option>
+    <option value="3">Last 3 days</option>
+    <option value="7" selected>Last 7 days</option>
+    <option value="30">Last 30 days</option>
+    <option value="3650">Everything kept</option>
+  </select>
+  <button id="refresh">REFRESH</button>
+  <span class="right count" id="count">&nbsp;</span>
+</div>
+
+<div class="body" id="wrap"><div class="state">Loading&hellip;</div></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var PRIORITY = { highhigh: 'CRITICAL', high: 'HIGH', low: 'LOW',
+                   info: 'INFO' };
+  var CHIP = { highhigh: 'red', high: 'amber', low: 'yellow', info: 'blue' };
+  // FUXA's own status codes: N = active, NF = cleared, NA = acknowledged.
+  var STATUS = { N: 'ACTIVE', NF: 'CLEARED', NA: 'ACKNOWLEDGED' };
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+  function stamp(ms) {
+    if (!ms) { return '—'; }
+    var d = new Date(ms);
+    return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' +
+           pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' +
+           pad(d.getSeconds());
+  }
+
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function render(rows) {
+    var wrap = document.getElementById('wrap');
+    var count = document.getElementById('count');
+    if (!rows.length) {
+      count.textContent = '0 entries';
+      wrap.innerHTML = '<div class="state">No alarms recorded in this ' +
+        'period. The record is kept on disk, so this is genuinely empty ' +
+        'rather than cleared.</div>';
+      return;
+    }
+    count.textContent = rows.length + (rows.length === 1 ? ' entry' : ' entries');
+    var h = '<table>' +
+      '<colgroup><col class="ts"><col class="ts"><col class="ts">' +
+      '<col class="by"><col class="pri"><col class="st"><col class="grp">' +
+      '<col></colgroup>' +
+      '<thead><tr>' +
+      '<th>RAISED</th><th>CLEARED</th><th>ACKNOWLEDGED</th><th>BY</th>' +
+      '<th>PRIORITY</th><th>STATUS</th><th>GROUP</th><th>DESCRIPTION</th>' +
+      '</tr></thead><tbody>';
+    rows.forEach(function (r) {
+      h += '<tr>' +
+        '<td class="t">' + stamp(r.ontime) + '</td>' +
+        '<td class="t">' + stamp(r.offtime) + '</td>' +
+        '<td class="t">' + stamp(r.acktime) + '</td>' +
+        '<td>' + (esc(r.userack) || '—') + '</td>' +
+        '<td><span class="chip ' + (CHIP[r.type] || '') + '">' +
+            (PRIORITY[r.type] || esc(r.type)) + '</span></td>' +
+        '<td><span class="st-word ' + esc(r.status) + '">' +
+            (STATUS[r.status] || esc(r.status)) + '</span></td>' +
+        '<td>' + esc(r.group) + '</td>' +
+        '<td class="desc"><b>' + esc(r.name) + '</b> <span>' +
+            esc(r.text) + '</span></td>' +
+        '</tr>';
+    });
+    wrap.innerHTML = h + '</tbody></table>';
+  }
+
+  function load() {
+    var days = parseInt(document.getElementById('range').value, 10);
+    var end = Date.now();
+    var start = end - days * 86400000;
+    fetch('/api/alarmsHistory?start=' + start + '&end=' + end,
+          { credentials: 'same-origin' })
+      .then(function (r) {
+        if (r.status === 401 || r.status === 403) {
+          throw new Error('Not authorised to read the alarm record (HTTP ' +
+                          r.status + ').');
+        }
+        if (!r.ok) { throw new Error('HTTP ' + r.status); }
+        return r.json();
+      })
+      .then(function (rows) {
+        rows.sort(function (a, b) { return (b.ontime || 0) - (a.ontime || 0); });
+        render(rows);
+      })
+      .catch(function (e) {
+        // Stale rows must not survive a failed request: a table still
+        // showing the last good answer under a new heading is worse than an
+        // error, because nothing on screen says it is old.
+        document.getElementById('wrap').innerHTML =
+          '<div class="state err">Could not read the alarm record: ' +
+          esc(e.message) + '</div>';
+        document.getElementById('count').textContent = '';
+      });
+  }
+
+  document.getElementById('refresh').addEventListener('click', load);
+  document.getElementById('range').addEventListener('change', load);
+  load();
+  setInterval(load, 15000);
+}());
+</script>
+</body>
+</html>

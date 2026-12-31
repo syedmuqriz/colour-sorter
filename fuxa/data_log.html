@@ -1,0 +1,1335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Data Log</title>
+<link rel="stylesheet" href="tokens.css">
+<!--
+  Served by FUXA as a static file from _widgets/ and embedded in the Data Log
+  view through a foreignObject, the same construction as alarm_history.html.
+
+  SOURCE FILE. The copy under runtime/_widgets is a build artefact:
+  generate_fuxa_project.py substitutes the __DAQ_TAGS__ placeholder below with
+  the logged-tag manifest when it installs this page, so the tag list is
+  declared in exactly one place. Editing the installed copy is silently
+  discarded by the next build.
+
+  The data is FUXA's own DAQ store, read through GET /api/daq. Notes on that
+  endpoint, all confirmed by reading the 1.3.4 runtime rather than assumed:
+
+    * query is a JSON string: {"sids":[...],"from":<ms>,"to":<ms>}.
+    * The reply is one array per sid, in the order the sids were sent, each
+      holding {dt, value} rows. dt is epoch milliseconds.
+    * value arrives as TEXT, except booleans, which the storage layer maps
+      back to real true/false (storage/sqlite/index.js).
+    * A sid with no recorded history resolves to [], not an error, so a tag
+      that has never been logged cannot break the batch.
+    * from === to switches the endpoint into current-value mode and returns
+      {id, value, ts} instead. This page therefore never issues an empty
+      range -- validateRange() rejects it.
+    * Rows from an archived day and rows from the live file are concatenated,
+      not merged, so the reply is NOT globally sorted. This page sorts.
+-->
+<style>
+  /* Everything structural, chromatic and typographic comes from tokens.css,
+     which the generator writes from the same constants the SVG views use.
+     What is left here is this page only.
+
+     The old rules in this slot are worth remembering: a `:root` block that
+     had already drifted from its sibling page, 11 px labels under the
+     project's own 12.8 px floor, and `.wrap{height:calc(100% - 150px)}` --
+     a hard-coded sum of three element heights. At 1256 px the toolbar wraps
+     to two rows, so that sum was wrong and the footer was pushed out of
+     sight. The layout is a flex column now and measures nothing. */
+
+  /* Column widths. Timestamp, tag and the numeric columns are sized to
+     their longest real content; the value column takes the slack. */
+  col.ts { width: 190px; }
+  col.tag { width: 210px; }
+  col.cat { width: 140px; }
+  col.unit { width: 120px; }
+
+  td.v { font-weight: var(--fw-bold); }
+  .count { font-weight: var(--fw-bold); }
+
+  /* Event-table columns. Sized to their longest real content, same rule as
+     the record table above. */
+  col.evt { width: 160px; }
+  col.prod { width: 95px; }
+  col.lane { width: 70px; }
+  col.delta { width: 150px; }
+  col.batch { width: 130px; }
+
+  /* A snapshot's age sits beside its value, smaller and dimmer: it is
+     context for the number, not a number of its own. Never below the
+     project's 13 px floor. */
+  .age { color: var(--dim); font-size: var(--fs-label); }
+
+  /* Three marks the operator must not miss, each stating a fact the table
+     could otherwise be read as hiding. */
+  .st-stale { color: var(--amber-ink); font-weight: var(--fw-bold); }
+  .st-multi { color: var(--amber-ink); font-weight: var(--fw-bold);
+              font-size: var(--fs-label); }
+  .st-unknown { color: var(--dim); font-weight: var(--fw-bold); }
+  .st-met { color: var(--blue-ink); font-weight: var(--fw-bold); }
+
+  /* The event chip takes its ink from the group, so production, machine and
+     safety rows are separable at a glance. Fills come from tokens.css and
+     clear 4.5:1 on their own ground -- test_daq_config.py asserts it. */
+  .chip.ev-production { background: var(--card); color: var(--ink); }
+  .chip.ev-machine { background: var(--card); color: var(--dim); }
+  .chip.ev-faults { background: var(--red); border-color: var(--red);
+                    color: var(--on-chip); }
+  .chip.ev-kpi { background: var(--card); color: var(--blue-ink); }
+  .export-status { color: var(--dim); }
+  .export-status.bad { color: var(--red-ink); }
+  /* The coverage strip carries three different kinds of statement, so each
+     one is marked rather than running them together in one grey paragraph. */
+  .note .lead { color: var(--ink); font-weight: var(--fw-bold); }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <label for="from">FROM</label>
+  <input type="datetime-local" id="from" step="1">
+  <label for="to">TO</label>
+  <input type="datetime-local" id="to" step="1">
+  <button data-preset="today">TODAY</button>
+  <button data-preset="yesterday">YESTERDAY</button>
+  <button data-preset="last7">LAST 7 DAYS</button>
+  <button data-preset="last30">LAST 30 DAYS</button>
+  <span class="sep"></span>
+  <label for="view">VIEW</label>
+  <select id="view">
+    <option value="records" selected>RECORDS</option>
+    <option value="events">EVENTS</option>
+  </select>
+  <label for="group">SHOW</label>
+  <select id="group"><option value="">All records</option></select>
+  <label for="tag">TAG</label>
+  <select id="tag"><option value="">All logged tags</option></select>
+  <button class="go" id="apply">SEARCH</button>
+  <button id="csv" disabled>EXPORT CSV</button>
+</div>
+
+<div class="note" id="coverage">Pick a range and press SEARCH. This page
+reads what FUXA recorded; it does not ask the PLC.</div>
+
+<div class="body" id="wrap">
+  <div class="state">No query yet.</div>
+</div>
+
+<div class="foot">
+  <span class="count" id="count">&nbsp;</span>
+  <span class="export-status" id="export">&nbsp;</span>
+  <span class="right">
+    <label for="size">ROWS</label>
+    <select id="size">
+      <option>100</option><option selected>250</option><option>1000</option>
+    </select>
+    <button id="prev" disabled>&lsaquo; PREV</button>
+    <span id="page">&nbsp;</span>
+    <button id="next" disabled>NEXT &rsaquo;</button>
+  </span>
+</div>
+
+<script id="datalog-lib">
+/* Pure helpers: no DOM, no network, no clock of their own -- every function
+   that needs "now" is handed it. test_data_log.js runs this block directly in
+   a bare V8 context, which is only possible while that stays true. */
+(function (root) {
+  'use strict';
+
+  var MS_MIN = 60000;
+  var MS_DAY = 86400000;
+
+  // One request per day of the range. Bounds both the SQL the runtime runs
+  // and the memory a reply can occupy, and gives the page something honest to
+  // report progress against. FUXA's own socket path chunks at 6 h; a day is
+  // coarser because this page issues plain HTTP and the API rate limiter
+  // allows 1000 requests per 5 minutes.
+  var CHUNK_MS = MS_DAY;
+
+  // Hard ceiling on rows held in the browser. A month of a busy line can
+  // exceed this; the page then stops fetching and says so rather than
+  // growing until the tab dies.
+  var MAX_ROWS = 25000;
+
+  // Longest range the page will query at all.
+  var MAX_DAYS = 92;
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+  function startOfDay(ms) {
+    var d = new Date(ms);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  }
+
+  function presetRange(preset, nowMs) {
+    var today = startOfDay(nowMs);
+    if (preset === 'today') { return { from: today, to: nowMs }; }
+    if (preset === 'yesterday') {
+      return { from: today - MS_DAY, to: today - 1000 };
+    }
+    if (preset === 'last7') { return { from: today - 6 * MS_DAY, to: nowMs }; }
+    if (preset === 'last30') {
+      return { from: today - 29 * MS_DAY, to: nowMs };
+    }
+    return null;
+  }
+
+  function validateRange(from, to, nowMs) {
+    if (!isFinite(from) || !isFinite(to)) {
+      return { ok: false, error: 'Enter both a start and an end.' };
+    }
+    if (to <= from) {
+      // Not pedantry: /api/daq treats from === to as "give me the current
+      // value" and answers with a different shape entirely.
+      return { ok: false, error: 'The end must be later than the start.' };
+    }
+    if (from > nowMs) {
+      return { ok: false, error: 'That range has not happened yet.' };
+    }
+    if (to > nowMs + MS_MIN) {
+      return { ok: false,
+               error: 'The end is in the future. Nothing is recorded ahead ' +
+                      'of now.' };
+    }
+    if (to - from > MAX_DAYS * MS_DAY) {
+      return { ok: false,
+               error: 'Ranges longer than ' + MAX_DAYS + ' days are not ' +
+                      'queried from this page. Narrow it.' };
+    }
+    return { ok: true, error: '' };
+  }
+
+  // A degenerate final chunk is merged into the one before it rather than
+  // issued.
+  //
+  // When the span is an exact multiple of the chunk size, the last iteration
+  // lands on start === to, so end === start and the chunk is a zero-length
+  // range. /api/daq reads from === to as "give me the current value" and
+  // answers {id, value, ts} instead of rows carrying dt -- one object per
+  // sid, which normalize() then counts as malformed. Thirteen logged tags
+  // produced a false "13 malformed rows skipped" on screen.
+  //
+  // validateRange() already refuses an empty range from the operator; this
+  // keeps the page from building one for itself.
+  function chunkRange(from, to, chunkMs) {
+    var size = chunkMs || CHUNK_MS;
+    var out = [];
+    var start = from;
+    while (start <= to) {
+      var end = Math.min(start + size - 1, to);
+      if (end === start && out.length) {
+        out[out.length - 1].end = end;
+        break;
+      }
+      out.push({ start: start, end: end });
+      start = end + 1;
+    }
+    return out;
+  }
+
+  // Reply -> flat rows. Defensive by design: a malformed reply must leave
+  // the page showing fewer rows, never a stack trace or a fabricated value.
+  function normalize(series, metas) {
+    var rows = [];
+    var dropped = 0;
+    if (!series || typeof series.length !== 'number') {
+      return { rows: rows, dropped: dropped };
+    }
+    for (var i = 0; i < metas.length; i++) {
+      var meta = metas[i];
+      var list = series[i];
+      if (!list || typeof list.length !== 'number') {
+        if (list !== undefined && list !== null) { dropped++; }
+        continue;
+      }
+      for (var j = 0; j < list.length; j++) {
+        var r = list[j];
+        if (!r || typeof r !== 'object') { dropped++; continue; }
+        var ts = Number(r.dt);
+        if (!isFinite(ts) || ts <= 0) { dropped++; continue; }
+        rows.push({
+          ts: ts,
+          id: meta.id,
+          name: meta.name,
+          category: meta.category || '',
+          unit: meta.unit || '',
+          mode: meta.mode || '',
+          value: r.value === undefined ? null : r.value
+        });
+      }
+    }
+    return { rows: rows, dropped: dropped };
+  }
+
+  function sortRows(rows) {
+    rows.sort(function (a, b) {
+      if (a.ts !== b.ts) { return a.ts - b.ts; }
+      return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0);
+    });
+    return rows;
+  }
+
+  // What a row shows in the table. The CSV deliberately does not use this:
+  // an export that writes RUNNING where the PLC wrote 1 cannot be checked
+  // against the PLC.
+  function displayValue(meta, value) {
+    if (value === null || value === undefined || value === '') {
+      return '—';
+    }
+    var raw = String(value);
+    if (meta && meta.boolean) {
+      if (raw === 'true' || raw === '1') { return 'TRUE'; }
+      if (raw === 'false' || raw === '0') { return 'FALSE'; }
+      return raw;
+    }
+    if (meta && meta.decode && meta.decode[raw]) {
+      return raw + ' (' + meta.decode[raw] + ')';
+    }
+    return raw;
+  }
+
+  function fmtStamp(ms) {
+    var d = new Date(ms);
+    return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' +
+           d.getFullYear() + ' ' + pad(d.getHours()) + ':' +
+           pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  // Local time with its offset spelled out. A log exported at UTC+8 and read
+  // in another timezone is otherwise off by hours with nothing to show it.
+  function localIso(ms) {
+    var d = new Date(ms);
+    var off = -d.getTimezoneOffset();
+    var sign = off < 0 ? '-' : '+';
+    off = Math.abs(off);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' +
+           pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' +
+           pad(d.getMinutes()) + ':' + pad(d.getSeconds()) +
+           sign + pad(Math.floor(off / 60)) + ':' + pad(off % 60);
+  }
+
+  function fmtDay(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate());
+  }
+
+  function csvCell(v) {
+    var s = (v === null || v === undefined) ? '' : String(v);
+    if (/[",\r\n]/.test(s)) { return '"' + s.replace(/"/g, '""') + '"'; }
+    return s;
+  }
+
+  var CSV_HEADER = ['Timestamp (local)', 'Epoch ms', 'Tag', 'Category',
+                    'Value', 'Unit', 'Logging mode'];
+
+  function toCsv(rows) {
+    var out = [CSV_HEADER.map(csvCell).join(',')];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      out.push([
+        csvCell(localIso(r.ts)),
+        csvCell(r.ts),
+        csvCell(r.name),
+        csvCell(r.category),
+        csvCell(r.value === null || r.value === undefined ? '' : r.value),
+        csvCell(r.unit),
+        csvCell(r.mode)
+      ].join(','));
+    }
+    // Trailing newline: without one, tools that read the last line lazily
+    // drop the final record.
+    return out.join('\r\n') + '\r\n';
+  }
+
+  function csvFilename(from, to, partial) {
+    return 'colour-sorter-datalog_' + fmtDay(from) + '-' + fmtDay(to) +
+           (partial ? '_PARTIAL' : '') + '.csv';
+  }
+
+  // Coverage is evidence, not decoration. ratePerMin is sampled every 60 s,
+  // so the number of distinct minutes carrying a sample is a direct measure
+  // of how much of the range FUXA was actually collecting. On-change tags
+  // cannot answer this: silence from them is ambiguous by construction.
+  function coverage(rows, from, to, heartbeatName) {
+    var minutes = Math.max(1, Math.round((to - from) / MS_MIN));
+    var seen = {};
+    var count = 0;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].name !== heartbeatName) { continue; }
+      var key = Math.floor(rows[i].ts / MS_MIN);
+      if (!seen[key]) { seen[key] = 1; count++; }
+    }
+    return {
+      minutes: minutes,
+      sampled: count,
+      percent: Math.min(100, Math.round((count * 100) / minutes)),
+      measurable: count > 0
+    };
+  }
+
+  function paginate(rows, page, size) {
+    var pages = Math.max(1, Math.ceil(rows.length / size));
+    var p = Math.min(Math.max(1, page), pages);
+    var start = (p - 1) * size;
+    return {
+      page: p,
+      pages: pages,
+      start: rows.length ? start + 1 : 0,
+      end: Math.min(start + size, rows.length),
+      rows: rows.slice(start, start + size)
+    };
+  }
+
+  // ---- read-time de-duplication of Boolean records ---------------------
+  //
+  // FUXA's S7 driver computes `changed` ONCE per block read and copies it to
+  // every tag in that block, extracting the bit afterwards
+  // (devices/s7/index.js, _updateVarsValue). A bool therefore records a row
+  // whenever ANY bit in its byte moved. Measured in the 2026-10-15 audit:
+  // materialEmpty (DBX136.5) shares byte 136 with the three stack lamps and
+  // the siren and wrote 75 identical rows out of 80; anyFault (DBX46.3)
+  // shares byte 46 with the three lane faults.
+  //
+  // There is no setting that changes this, and a deadband is meaningless on
+  // a bool, so it is corrected on READ and only on read. Nothing is removed
+  // from the store.
+  //
+  // A row is dropped ONLY when its value equals the last ACCEPTED value for
+  // the SAME tag. Every genuine transition survives, which is what makes
+  // this safe to apply to alarms, faults and E-stop: a 1 following a 0 is
+  // never dropped, and the first row of any tag is always kept.
+  function normBool(v) {
+    if (v === true || v === 1 || v === '1' || v === 'true') { return 1; }
+    if (v === false || v === 0 || v === '0' || v === 'false') { return 0; }
+    return 'x' + String(v);
+  }
+
+  function dedupeBools(rows, byId) {
+    var out = [];
+    var last = {};
+    var removed = 0;
+    var perTag = {};
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var meta = byId ? byId[r.id] : null;
+      if (!meta || !meta.boolean) { out.push(r); continue; }
+      var v = normBool(r.value);
+      if (Object.prototype.hasOwnProperty.call(last, r.id) &&
+          last[r.id] === v) {
+        removed++;
+        perTag[r.name] = (perTag[r.name] || 0) + 1;
+        continue;
+      }
+      last[r.id] = v;
+      out.push(r);
+    }
+    return { rows: out, removed: removed, perTag: perTag };
+  }
+
+  // ---- derived production events ---------------------------------------
+  //
+  // The DAQ schema is `data(dt INTEGER, id INTEGER, value TEXT)`. There is
+  // nowhere to put an event type, a lane or a counter snapshot, so an event
+  // is DERIVED on read rather than stored. No second database, no schema
+  // change.
+  //
+  // A production event is an INCREASE in one of the three lane counters.
+  // totalCount is not an event source -- it moves on every part alongside
+  // its lane counter, so deriving from both would double every part -- it is
+  // carried in the snapshot as the cross-check.
+  //
+  // Where a counter steps by more than one between polls, the delta is the
+  // event's magnitude. The individual timestamps do not exist in the record
+  // and are NOT invented: one event carries `delta: 2` and the table says so.
+  function groupOfType(type) {
+    if (type === 'PRODUCTION' || type === 'TARGET_CHANGE' ||
+        type === 'BATCH_MET' || type === 'BATCH_CLEARED') {
+      return 'production';
+    }
+    if (type === 'FAULT_SET' || type === 'FAULT_CLEAR' ||
+        type === 'ESTOP_SET' || type === 'ESTOP_CLEAR') {
+      return 'faults';
+    }
+    if (type === 'KPI') { return 'kpi'; }
+    return 'machine';
+  }
+
+  function deriveEvents(rows, cfg) {
+    cfg = cfg || {};
+    var prod = {};
+    (cfg.production || []).forEach(function (p) {
+      if (p && p.logged) { prod[p.id] = p; }
+    });
+    var roles = cfg.roles || {};
+    var events = [];
+    var last = {};            // tag id -> {ts, value}
+    var lastResetTs = null;   // newest counter reset or reset pulse
+    var notes = {
+      baseline: [],      // counters whose first row could not yield an event
+      multiStep: 0,      // events carrying delta > 1
+      resets: 0,
+      unknownBatch: 0,
+      missingRoles: []
+    };
+
+    ['target', 'done', 'total', 'reject', 'state', 'reset'].forEach(
+      function (role) {
+        if (!roles[role]) { notes.missingRoles.push(role); }
+      });
+
+    function at(id) {
+      return (id && Object.prototype.hasOwnProperty.call(last, id))
+        ? last[id] : null;
+    }
+
+    // Every snapshot value states how old it is. A value is flagged stale
+    // only on a PROVABLE inconsistency -- its source row predates a counter
+    // reset that happened before this event, so it describes a run that has
+    // already been cleared. No age threshold is invented.
+    function snapValue(id, ts) {
+      var h = at(id);
+      if (!h) { return null; }
+      return {
+        value: h.value,
+        ts: h.ts,
+        // Clamped at zero. A row from the same poll can carry a timestamp a
+        // few milliseconds AFTER the event's own row, which would otherwise
+        // report a negative age for two values read at the same instant.
+        ageMs: Math.max(0, ts - h.ts),
+        stale: lastResetTs !== null && h.ts < lastResetTs
+      };
+    }
+
+    function snapshot(ts) {
+      var snap = { lanes: {}, total: null, reject: null };
+      Object.keys(prod).forEach(function (id) {
+        snap.lanes[prod[id].product] = snapValue(id, ts);
+      });
+      snap.total = snapValue(roles.total, ts);
+      snap.reject = snapValue(roles.reject, ts);
+      return snap;
+    }
+
+    // Batch status is reported ONLY from recorded signals. A missing target
+    // is reported as unknown, never as not-met, and completion comes from
+    // sortingDone alone -- it is never inferred from a count reaching a
+    // target, because the PLC owns that decision.
+    function batchAt(ts) {
+      if (!roles.target) {
+        return { known: false,
+                 why: 'targetCount is not logged in this build' };
+      }
+      var t = at(roles.target);
+      if (!t) {
+        return { known: false,
+                 why: 'no targetCount recorded at or before this event' };
+      }
+      var target = Number(t.value);
+      var done = roles.done ? at(roles.done) : null;
+      return {
+        known: true,
+        target: isFinite(target) ? target : null,
+        targetAgeMs: ts - t.ts,
+        done: done ? normBool(done.value) === 1 : null,
+        doneWhy: done ? '' : 'no sortingDone recorded before this event'
+      };
+    }
+
+    function push(ts, type, body) {
+      var ev = { ts: ts, type: type, group: groupOfType(type) };
+      for (var k in body) {
+        if (Object.prototype.hasOwnProperty.call(body, k)) { ev[k] = body[k]; }
+      }
+      events.push(ev);
+    }
+
+    // Rows are walked one POLL at a time, not one row at a time.
+    //
+    // sortRows() orders by timestamp then by tag name, so rows the driver
+    // read in the same 500 ms poll arrive alphabetically: greenCount before
+    // totalCount. Walking row by row built a lane event whose total snapshot
+    // was one poll out of date.
+    //
+    // A poll is a TOLERANCE, not an equality. This grouped on an identical
+    // millisecond at first, which is what the driver looked like in a
+    // synthetic fixture and is not what it does: measured against the live
+    // batch of 2026-10-15, one poll's rows land 0-30 ms apart. Grouping on
+    // equality split a single poll, and the first fragment's lane event
+    // snapshotted the previous poll's total -- the first event of that batch
+    // read LANE COUNT 1 beside TOTAL 0 because totalCount's row for the same
+    // poll was one millisecond later. The cross-check the snapshot exists for
+    // was defeated by 1 ms.
+    //
+    // pollMs/10 is 50 ms here: comfortably above the 30 ms skew observed and
+    // an order of magnitude below the poll period, so two genuine polls can
+    // never merge.
+    var tolerance = Math.max(1, Math.floor((cfg.pollMs || 500) / 10));
+    var i = 0;
+    while (i < rows.length) {
+      var pollStart = rows[i].ts;
+      var j = i;
+      while (j < rows.length && rows[j].ts - pollStart <= tolerance) { j++; }
+      var poll = rows.slice(i, j);
+      i = j;
+
+      var before = {};
+      var k;
+      for (k = 0; k < poll.length; k++) {
+        before[poll[k].id] = at(poll[k].id);
+      }
+
+      function prevOf(r) {
+        return Object.prototype.hasOwnProperty.call(before, r.id)
+          ? before[r.id] : null;
+      }
+
+      // Pass 1 -- resets.
+      //
+      // The reset is recorded against the POLL's start, not the row's own
+      // timestamp. Within a poll the row order is a driver artefact, so a
+      // counter read in the same poll as a reset must not be judged stale
+      // against it -- that read already reflects the reset.
+      for (k = 0; k < poll.length; k++) {
+        var rr = poll[k];
+        var pv = prevOf(rr);
+        var nv = Number(rr.value);
+        var isCounter = prod[rr.id] || (roles.total && rr.id === roles.total);
+        if (isCounter && pv && isFinite(nv) && isFinite(Number(pv.value)) &&
+            nv < Number(pv.value)) {
+          lastResetTs = pollStart;
+        }
+        if (roles.reset && rr.id === roles.reset && normBool(rr.value) === 1) {
+          lastResetTs = pollStart;
+        }
+      }
+
+      // Pass 2 -- commit the whole poll.
+      for (k = 0; k < poll.length; k++) {
+        last[poll[k].id] = { ts: poll[k].ts, value: poll[k].value };
+      }
+
+      // Pass 3 -- emit.
+      for (k = 0; k < poll.length; k++) {
+        var r = poll[k];
+        var prev = prevOf(r);
+        var num = Number(r.value);
+        var prevNum = prev ? Number(prev.value) : NaN;
+
+        if (prod[r.id]) {
+          var p = prod[r.id];
+          if (!prev) {
+            // First record of this counter inside the range. It is a level,
+            // not an increment, so it cannot be an event -- anything
+            // produced before it is outside this history.
+            notes.baseline.push({ name: r.name, value: r.value, ts: r.ts });
+          } else if (isFinite(num) && isFinite(prevNum) && num > prevNum) {
+            var delta = num - prevNum;
+            if (delta > 1) { notes.multiStep++; }
+            var b = batchAt(r.ts);
+            if (!b.known) { notes.unknownBatch++; }
+            push(r.ts, 'PRODUCTION', {
+              name: r.name, product: p.product, lane: p.lane,
+              delta: delta, count: num,
+              snapshot: snapshot(r.ts), batch: b
+            });
+          } else if (isFinite(num) && isFinite(prevNum) && num < prevNum) {
+            notes.resets++;
+            push(r.ts, 'COUNTER_RESET', {
+              name: r.name, product: p.product, lane: p.lane,
+              from: prevNum, to: num
+            });
+          }
+          continue;
+        }
+
+        if (roles.reset && r.id === roles.reset) {
+          if (normBool(r.value) === 1) {
+            notes.resets++;
+            push(r.ts, 'RESET_PULSE', { name: r.name });
+          }
+        } else if (roles.target && r.id === roles.target) {
+          if (prev && String(prev.value) !== String(r.value)) {
+            push(r.ts, 'TARGET_CHANGE', {
+              name: r.name, from: prevNum, to: num });
+          }
+        } else if (roles.done && r.id === roles.done) {
+          if (prev && normBool(prev.value) !== normBool(r.value)) {
+            push(r.ts, normBool(r.value) === 1 ? 'BATCH_MET'
+                                               : 'BATCH_CLEARED',
+                 { name: r.name, snapshot: snapshot(r.ts) });
+          }
+        } else if (roles.state && r.id === roles.state) {
+          if (prev && String(prev.value) !== String(r.value)) {
+            push(r.ts, 'STATE', {
+              name: r.name, from: prev.value, to: r.value });
+          }
+        } else if (roles.total && r.id === roles.total) {
+          if (prev && isFinite(num) && isFinite(prevNum) && num < prevNum) {
+            notes.resets++;
+            push(r.ts, 'COUNTER_RESET', {
+              name: r.name, from: prevNum, to: num });
+          }
+        } else if ((roles.fault && r.id === roles.fault) ||
+                   (roles.estop && r.id === roles.estop)) {
+          // Matched by role id, never by tag name. A transition in either
+          // direction is an event: a fault that cleared is as much a part of
+          // the record as one that raised.
+          //
+          // The FIRST row of the range is a level, not a transition, so a
+          // leading 0 is a baseline and emits nothing -- calling it
+          // FAULT_CLEAR would claim a fault had just been cleared. A leading
+          // 1 does emit, marked atRangeStart: an E-stop that was already
+          // asserted when the range opened is a safety fact, and silence
+          // about it would be the worse error.
+          var kind = (roles.estop && r.id === roles.estop) ? 'ESTOP' : 'FAULT';
+          if (!prev) {
+            notes.baseline.push({ name: r.name, value: r.value, ts: r.ts });
+            if (normBool(r.value) === 1) {
+              push(r.ts, kind + '_SET', {
+                name: r.name, atRangeStart: true, snapshot: snapshot(r.ts) });
+            }
+          } else if (normBool(prev.value) !== normBool(r.value)) {
+            push(r.ts, kind + (normBool(r.value) === 1 ? '_SET' : '_CLEAR'),
+                 { name: r.name, snapshot: snapshot(r.ts) });
+          }
+        } else if (roles.material && r.id === roles.material) {
+          if (!prev) {
+            notes.baseline.push({ name: r.name, value: r.value, ts: r.ts });
+            if (normBool(r.value) === 1) {
+              push(r.ts, 'MATERIAL_EMPTY',
+                   { name: r.name, atRangeStart: true });
+            }
+          } else if (normBool(prev.value) !== normBool(r.value)) {
+            push(r.ts, normBool(r.value) === 1 ? 'MATERIAL_EMPTY'
+                                               : 'MATERIAL_OK',
+                 { name: r.name });
+          }
+        } else if (r.mode === 'sampled') {
+          push(r.ts, 'KPI', { name: r.name, value: r.value, unit: r.unit });
+        }
+      }
+    }
+
+    // Events inside one poll are emitted in the order the rows arrived,
+    // which is alphabetical rather than causal. Sorting by timestamp keeps
+    // the table stable without claiming an order the record cannot support.
+    events.sort(function (a, b) { return a.ts - b.ts; });
+    return { events: events, notes: notes };
+  }
+
+  function filterGroup(items, group, byId) {
+    if (!group) { return items; }
+    return items.filter(function (x) {
+      if (x.group) { return x.group === group; }
+      var meta = byId ? byId[x.id] : null;
+      return !!meta && meta.group === group;
+    });
+  }
+
+  // The event CSV is a separate header from the record CSV: the two carry
+  // different things and merging them would put empty columns in both. Raw
+  // recorded values only -- same rule as toCsv().
+  var EVENT_CSV_HEADER = ['Timestamp (local)', 'Epoch ms', 'Event', 'Group',
+                          'Tag', 'Product', 'Lane', 'Delta', 'Counter',
+                          'Total', 'Total age (ms)', 'Total stale',
+                          'Rejects', 'Target', 'Batch met', 'Detail'];
+
+  function eventDetail(ev) {
+    if (ev.atRangeStart) {
+      return 'already asserted at the first record in range, not a ' +
+             'transition';
+    }
+    if (ev.type === 'COUNTER_RESET' || ev.type === 'TARGET_CHANGE') {
+      return ev.from + ' -> ' + ev.to;
+    }
+    if (ev.type === 'STATE') { return ev.from + ' -> ' + ev.to; }
+    if (ev.type === 'KPI') {
+      return ev.value + (ev.unit ? ' ' + ev.unit : '');
+    }
+    if (ev.batch && !ev.batch.known) { return ev.batch.why; }
+    return '';
+  }
+
+  function toEventCsv(events) {
+    var out = [EVENT_CSV_HEADER.map(csvCell).join(',')];
+    for (var i = 0; i < events.length; i++) {
+      var ev = events[i];
+      var sn = ev.snapshot || {};
+      var tot = sn.total || null;
+      var rej = sn.reject || null;
+      var b = ev.batch || null;
+      out.push([
+        csvCell(localIso(ev.ts)),
+        csvCell(ev.ts),
+        csvCell(ev.type),
+        csvCell(ev.group),
+        csvCell(ev.name),
+        csvCell(ev.product === undefined ? '' : ev.product),
+        csvCell(ev.lane === undefined ? '' : ev.lane),
+        csvCell(ev.delta === undefined ? '' : ev.delta),
+        csvCell(ev.count === undefined ? '' : ev.count),
+        csvCell(tot ? tot.value : ''),
+        csvCell(tot ? tot.ageMs : ''),
+        csvCell(tot ? (tot.stale ? 'STALE' : '') : ''),
+        csvCell(rej ? rej.value : ''),
+        csvCell(b && b.known ? b.target : ''),
+        csvCell(b && b.known && b.done !== null ? (b.done ? 'YES' : 'NO') : ''),
+        csvCell(eventDetail(ev))
+      ].join(','));
+    }
+    return out.join('\r\n') + '\r\n';
+  }
+
+  function eventCsvFilename(from, to, partial) {
+    return 'colour-sorter-events_' + fmtDay(from) + '-' + fmtDay(to) +
+           (partial ? '_PARTIAL' : '') + '.csv';
+  }
+
+  var API = {
+    MS_MIN: MS_MIN, MS_DAY: MS_DAY, CHUNK_MS: CHUNK_MS,
+    MAX_ROWS: MAX_ROWS, MAX_DAYS: MAX_DAYS, CSV_HEADER: CSV_HEADER,
+    EVENT_CSV_HEADER: EVENT_CSV_HEADER,
+    startOfDay: startOfDay, presetRange: presetRange,
+    validateRange: validateRange, chunkRange: chunkRange,
+    normalize: normalize, sortRows: sortRows, displayValue: displayValue,
+    fmtStamp: fmtStamp, localIso: localIso, csvCell: csvCell, toCsv: toCsv,
+    csvFilename: csvFilename, coverage: coverage, paginate: paginate,
+    normBool: normBool, dedupeBools: dedupeBools, deriveEvents: deriveEvents,
+    groupOfType: groupOfType, filterGroup: filterGroup,
+    toEventCsv: toEventCsv, eventCsvFilename: eventCsvFilename,
+    eventDetail: eventDetail
+  };
+
+  if (typeof module === 'object' && module && module.exports) {
+    module.exports = API;
+  } else {
+    root.DataLogLib = API;
+  }
+}(typeof self !== 'undefined' ? self : this));
+</script>
+
+<script id="datalog-manifest" type="application/json">
+__DAQ_TAGS__
+</script>
+
+<!-- The lane mapping, the role names and the filter groups. Emitted by the
+     generator from the same dicts that build the tag table, so this page
+     derives events without deciding what any tag means. -->
+<script id="datalog-events" type="application/json">
+__DAQ_EVENTS__
+</script>
+
+<script>
+(function () {
+  'use strict';
+
+  var L = window.DataLogLib;
+  var TAGS = JSON.parse(
+    document.getElementById('datalog-manifest').textContent);
+  var EVCFG = JSON.parse(
+    document.getElementById('datalog-events').textContent);
+  var BY_ID = {};
+  TAGS.forEach(function (t) { BY_ID[t.id] = t; });
+
+  // The sampled tag that makes coverage measurable. The generator marks it,
+  // rather than this page guessing, because the choice matters: the marked
+  // tag comes from the PLC, so a minute carrying a sample proves the whole
+  // chain was alive. A FUXA-internal sampled tag would keep ticking with the
+  // PLC link dead and would report coverage that was not there.
+  var HEARTBEAT = (TAGS.filter(function (t) { return t.heartbeat; })[0] ||
+                   TAGS.filter(function (t) { return t.mode === 'sampled'; })[0]
+                   || {}).name || '';
+
+  var el = {};
+  ['from', 'to', 'tag', 'view', 'group', 'apply', 'csv', 'coverage', 'wrap',
+   'count', 'size', 'prev', 'next', 'page', 'export'].forEach(function (id) {
+    el[id] = document.getElementById(id);
+  });
+
+  var state = { rows: [], page: 1, range: null, truncated: false,
+                dropped: 0, busy: false,
+                // Derived on every render from state.rows. Never fetched
+                // separately: an event view that issued its own query could
+                // disagree with the record view beside it.
+                events: [], notes: null, deduped: null };
+  var seq = 0;          // guards against a slow reply overwriting a newer one
+
+  TAGS.forEach(function (t) {
+    var o = document.createElement('option');
+    o.value = t.id;
+    o.textContent = t.name;
+    el.tag.appendChild(o);
+  });
+
+  (EVCFG.groups || []).forEach(function (g) {
+    var o = document.createElement('option');
+    o.value = g.key;
+    o.textContent = g.label;
+    el.group.appendChild(o);
+  });
+
+  function viewMode() { return el.view.value === 'events' ? 'events' : 'records'; }
+
+  // EVENTS derives from the whole logged set, so a single-tag query cannot
+  // serve it -- a production event needs its lane counter, the total, the
+  // target and sortingDone together. The TAG select is therefore disabled in
+  // that mode rather than silently ignored.
+  function syncControls() {
+    var ev = viewMode() === 'events';
+    el.tag.disabled = ev;
+    el.tag.title = ev
+      ? 'EVENTS reads every logged tag: an event is derived from several at once.'
+      : '';
+    if (ev) { el.tag.value = ''; }
+  }
+
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+  function toInput(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' +
+           pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' +
+           pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  // Parsed by hand rather than through Date(string): the datetime-local
+  // value has no timezone, and only the component form is unambiguous.
+  function fromInput(value) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/
+      .exec(value || '');
+    if (!m) { return NaN; }
+    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5],
+                    m[6] ? +m[6] : 0).getTime();
+  }
+
+  function message(text, isError) {
+    el.wrap.innerHTML = '<div class="state' + (isError ? ' err' : '') + '">' +
+      esc(text) + '</div>';
+  }
+
+  function exportStatus(text, isError) {
+    el.export.textContent = text || ' ';
+    el.export.className = 'export-status' + (isError ? ' bad' : '');
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    el.apply.disabled = busy;
+    el.apply.textContent = busy ? 'WORKING…' : 'SEARCH';
+  }
+
+  function sids() {
+    var pick = el.tag.value;
+    return pick ? [pick] : TAGS.map(function (t) { return t.id; });
+  }
+
+  function metas() {
+    return sids().map(function (id) { return BY_ID[id]; });
+  }
+
+  function queryChunk(ids, chunk) {
+    var query = JSON.stringify({ sids: ids, from: chunk.start,
+                                 to: chunk.end });
+    return fetch('/api/daq?query=' + encodeURIComponent(query), {
+      credentials: 'same-origin'
+    }).then(function (r) {
+      if (r.status === 401 || r.status === 403) {
+        throw new Error('Not authorised to read the DAQ store (HTTP ' +
+                        r.status + '). Sign in to FUXA and retry.');
+      }
+      if (!r.ok) { throw new Error('HTTP ' + r.status); }
+      return r.json();
+    });
+  }
+
+  function search() {
+    if (state.busy) { return; }
+    var from = fromInput(el.from.value);
+    var to = fromInput(el.to.value);
+    var check = L.validateRange(from, to, Date.now());
+    if (!check.ok) {
+      el.csv.disabled = true;
+      state.rows = [];
+      message(check.error, true);
+      el.count.textContent = '';
+      el.page.textContent = '';
+      el.coverage.innerHTML = '&nbsp;';
+      return;
+    }
+
+    var mine = ++seq;
+    var ids = sids();
+    var meta = metas();
+    var chunks = L.chunkRange(from, to, L.CHUNK_MS);
+    var rows = [];
+    var dropped = 0;
+    var truncated = false;
+
+    setBusy(true);
+    el.csv.disabled = true;
+    exportStatus('');
+    message('Reading ' + chunks.length +
+            (chunks.length === 1 ? ' day…' : ' days…'));
+
+    var step = function (i) {
+      if (mine !== seq) { return Promise.resolve(); }   // superseded
+      if (i >= chunks.length || truncated) { return Promise.resolve(); }
+      return queryChunk(ids, chunks[i]).then(function (series) {
+        if (mine !== seq) { return; }
+        var got = L.normalize(series, meta);
+        dropped += got.dropped;
+        for (var k = 0; k < got.rows.length; k++) {
+          if (rows.length >= L.MAX_ROWS) { truncated = true; break; }
+          rows.push(got.rows[k]);
+        }
+        if (chunks.length > 1 && !truncated) {
+          message('Reading day ' + (i + 1) + ' of ' + chunks.length +
+                  '… ' + rows.length + ' rows so far');
+        }
+        return step(i + 1);
+      });
+    };
+
+    step(0).then(function () {
+      if (mine !== seq) { return; }
+      state.rows = L.sortRows(rows);
+      state.range = { from: from, to: to };
+      state.truncated = truncated;
+      state.dropped = dropped;
+      state.page = 1;
+      derive();
+      setBusy(false);
+      el.csv.disabled = rows.length === 0;
+      render();
+    }).catch(function (e) {
+      if (mine !== seq) { return; }
+      setBusy(false);
+      // Stale rows must not survive a failed query -- a table that keeps
+      // yesterday's answer under today's heading is worse than an error.
+      state.rows = [];
+      state.range = null;
+      el.csv.disabled = true;
+      el.count.textContent = '';
+      el.page.textContent = '';
+      el.coverage.innerHTML = '&nbsp;';
+      el.coverage.className = 'note';
+      el.coverage.innerHTML = '<span class="bad">No answer from FUXA, so ' +
+        'nothing is shown.</span> This says nothing about what the machine ' +
+        'was doing — only that the record could not be read just now.';
+      message('Could not read the data log: ' + e.message, true);
+    });
+  }
+
+  // One derivation per query, from the rows already in hand. Both views read
+  // it, so the event table and the record table can never disagree.
+  //
+  // De-duplication runs on the raw rows first and feeds BOTH views. The
+  // store keeps every row it ever wrote -- that is the audit trail, and it is
+  // untouched. What is suppressed here is a repeat that carries no
+  // information, and the coverage strip reports how many and on which tags.
+  function derive() {
+    var dd = L.dedupeBools(state.rows, BY_ID);
+    state.deduped = dd;
+    var ev = L.deriveEvents(dd.rows, EVCFG);
+    state.events = ev.events;
+    state.notes = ev.notes;
+  }
+
+  function shown() {
+    var group = el.group.value;
+    if (viewMode() === 'events') {
+      return L.filterGroup(state.events, group, BY_ID);
+    }
+    var base = (state.deduped ? state.deduped.rows : state.rows);
+    return L.filterGroup(base, group, BY_ID);
+  }
+
+  function renderCoverage() {
+    var r = state.range;
+    if (!r) { el.coverage.innerHTML = '&nbsp;'; return; }
+    var cov = L.coverage(state.rows, r.from, r.to, HEARTBEAT);
+    var parts = [];
+    if (HEARTBEAT && cov.measurable) {
+      parts.push('<span class="lead">Coverage ' + cov.percent +
+                 '%</span> — ' + cov.sampled + ' of ' + cov.minutes +
+                 ' minutes carry a ' + esc(HEARTBEAT) + ' sample.');
+    } else if (HEARTBEAT) {
+      parts.push('<span class="bad">Coverage 0% — not one ' +
+                 esc(HEARTBEAT) + ' sample in this range, so FUXA was not ' +
+                 'collecting for any of it.</span>');
+    }
+    parts.push('DAQ records what FUXA saw. A gap means the collector was ' +
+               'down, the PLC link was lost, or the value never moved — ' +
+               'it is not evidence the machine was idle. Nothing here is ' +
+               'interpolated.');
+    if (state.truncated) {
+      parts.push('<span class="warn">Truncated at ' + L.MAX_ROWS +
+                 ' rows — this range holds more than the page will ' +
+                 'load, so the export is marked PARTIAL. Narrow the range ' +
+                 'or pick one tag.</span>');
+    }
+    if (state.dropped) {
+      parts.push('<span class="warn">' + state.dropped +
+                 ' malformed row(s) skipped.</span>');
+    }
+
+    var dd = state.deduped;
+    if (dd && dd.removed) {
+      var per = Object.keys(dd.perTag).map(function (n) {
+        return esc(n) + ' ' + dd.perTag[n];
+      }).join(', ');
+      parts.push('<span class="lead">' + dd.removed +
+                 ' repeated Boolean row(s) hidden</span> — ' + per +
+                 '. FUXA\'s S7 driver flags a whole byte as changed, so a ' +
+                 'bool records a row whenever any bit sharing its byte ' +
+                 'moves. Every real transition is kept, and the store still ' +
+                 'holds all of them.');
+    }
+
+    var n = state.notes;
+    if (n && viewMode() === 'events') {
+      if (n.baseline.length) {
+        parts.push('<span class="warn">Incomplete history: ' +
+                   n.baseline.map(function (b) {
+                     return esc(b.name) + ' opens at ' + esc(b.value);
+                   }).join(', ') +
+                   '.</span> The first record of a counter is a level, not ' +
+                   'an increment, so parts counted before this range are ' +
+                   'not events here.');
+      }
+      if (n.multiStep) {
+        parts.push(n.multiStep + ' event(s) carry a step greater than one. ' +
+                   'The link is polled every ' + (EVCFG.pollMs || 500) +
+                   ' ms, so parts completing inside one poll arrive as one ' +
+                   'row. The magnitude is shown; the individual timestamps ' +
+                   'do not exist and are not invented.');
+      }
+      if (n.resets) {
+        parts.push(n.resets + ' counter reset(s) in this range. A reset is ' +
+                   'shown as its own event, never as production.');
+      }
+      if (n.unknownBatch) {
+        parts.push('<span class="warn">' + n.unknownBatch +
+                   ' event(s) have no batch status</span> — no targetCount ' +
+                   'was recorded at or before them, and a completion is ' +
+                   'never inferred from a count reaching a target.');
+      }
+      if (n.missingRoles && n.missingRoles.length) {
+        parts.push('<span class="warn">Not logged in this build: ' +
+                   n.missingRoles.map(esc).join(', ') +
+                   '.</span> Events are derived without that context.');
+      }
+    }
+
+    el.coverage.className = 'note';
+    el.coverage.innerHTML = parts.join(' ');
+  }
+
+  // A snapshot cell states its own age, and says STALE only when its source
+  // row predates a counter reset that happened before the event -- a
+  // provable inconsistency, not a guess about how old is too old.
+  function snapCell(s) {
+    if (!s) { return '<td class="num">—</td>'; }
+    var age = s.ageMs === 0 ? 'same row'
+      : (s.ageMs < 1000 ? s.ageMs + ' ms' : Math.round(s.ageMs / 1000) + ' s');
+    return '<td class="num">' + esc(s.value) +
+      (s.stale ? ' <span class="st-stale">STALE</span>' : '') +
+      '<span class="age"> ' + age + '</span></td>';
+  }
+
+  function batchCell(b) {
+    if (!b) { return '<td>—</td>'; }
+    if (!b.known) {
+      return '<td><span class="st-unknown">UNKNOWN</span></td>';
+    }
+    var txt = 'of ' + esc(b.target);
+    if (b.done === true) { txt += ' <span class="st-met">MET</span>'; }
+    else if (b.done === false) { txt += ' NOT MET'; }
+    else { txt += ' <span class="st-unknown">?</span>'; }
+    return '<td>' + txt + '</td>';
+  }
+
+  function renderRecords(page) {
+    var h = '<table>' +
+      '<colgroup><col class="ts"><col class="tag"><col class="cat">' +
+      '<col><col class="unit"></colgroup>' +
+      '<thead><tr><th>TIMESTAMP</th><th>TAG</th>' +
+      '<th>CATEGORY</th><th>VALUE</th><th>UNIT</th></tr></thead><tbody>';
+    page.rows.forEach(function (r) {
+      h += '<tr>' +
+        '<td class="t">' + L.fmtStamp(r.ts) + '</td>' +
+        '<td>' + esc(r.name) + '</td>' +
+        '<td><span class="chip">' + esc(r.category) + '</span></td>' +
+        '<td class="v">' + esc(L.displayValue(BY_ID[r.id], r.value)) +
+        '</td>' +
+        '<td>' + esc(r.unit) + '</td>' +
+        '</tr>';
+    });
+    return h + '</tbody></table>';
+  }
+
+  function renderEvents(page) {
+    var h = '<table>' +
+      '<colgroup><col class="ts"><col class="evt"><col class="prod">' +
+      '<col class="lane"><col class="delta"><col class="num">' +
+      '<col class="num"><col class="batch"><col></colgroup>' +
+      '<thead><tr><th>TIMESTAMP</th><th>EVENT</th><th>PRODUCT</th>' +
+      '<th>LANE</th><th>QTY</th><th>LANE COUNT</th><th>TOTAL</th>' +
+      '<th>BATCH</th><th>DETAIL</th></tr></thead><tbody>';
+    page.rows.forEach(function (ev) {
+      var sn = ev.snapshot || {};
+      h += '<tr>' +
+        '<td class="t">' + L.fmtStamp(ev.ts) + '</td>' +
+        '<td><span class="chip ev-' + esc(ev.group) + '">' +
+          esc(ev.type) + '</span></td>' +
+        '<td>' + esc(ev.product === undefined ? '—' : ev.product) + '</td>' +
+        '<td class="num">' + esc(ev.lane === undefined ? '—' : ev.lane) +
+          '</td>' +
+        '<td class="num v">' +
+          (ev.delta === undefined ? '—'
+            : (ev.delta > 1 ? '+' + ev.delta +
+                 ' <span class="st-multi">IN ONE POLL</span>'
+               : '+' + ev.delta)) + '</td>' +
+        '<td class="num">' + esc(ev.count === undefined ? '—' : ev.count) +
+          '</td>' +
+        snapCell(sn.total) +
+        batchCell(ev.batch) +
+        '<td>' + esc(L.eventDetail(ev)) + '</td>' +
+        '</tr>';
+    });
+    return h + '</tbody></table>';
+  }
+
+  function render() {
+    syncControls();
+    renderCoverage();
+    var events = viewMode() === 'events';
+    var items = shown();
+    var size = parseInt(el.size.value, 10);
+    var page = L.paginate(items, state.page, size);
+    state.page = page.page;
+    var noun = events ? 'events' : 'records';
+
+    el.prev.disabled = page.page <= 1;
+    el.next.disabled = page.page >= page.pages;
+    el.page.textContent = 'PAGE ' + page.page + ' OF ' + page.pages;
+
+    if (!items.length) {
+      el.count.textContent = '0 ' + noun;
+      if (!state.rows.length) {
+        message('No records in this range. The store was queried and came ' +
+                'back empty — which means nothing was recorded, not that ' +
+                'nothing happened.');
+      } else if (events) {
+        message('No events of this kind in this range. ' + state.rows.length +
+                ' record(s) were read; none of them derived an event here. ' +
+                'A counter that never moved produces no production event.');
+      } else {
+        message('No records in this group. ' + state.rows.length +
+                ' record(s) were read in the range; none belong to it.');
+      }
+      return;
+    }
+
+    el.count.textContent = page.start + '–' + page.end + ' of ' +
+      items.length + ' ' + noun +
+      (events ? ' derived from ' + state.rows.length + ' records' : '');
+
+    el.wrap.innerHTML = events ? renderEvents(page) : renderRecords(page);
+    el.wrap.scrollTop = 0;
+  }
+
+  function exportCsv() {
+    if (!state.rows.length || !state.range) {
+      exportStatus('Nothing to export.', true);
+      return;
+    }
+    var events = viewMode() === 'events';
+    var items = shown();
+    if (!items.length) {
+      exportStatus('Nothing to export in this view.', true);
+      return;
+    }
+    try {
+      // Everything loaded and currently shown, not the visible page. The
+      // event export carries its own header: the two row shapes have almost
+      // no columns in common and merging them would leave both half empty.
+      var csv = events ? L.toEventCsv(items) : L.toCsv(items);
+      var name = (events ? L.eventCsvFilename : L.csvFilename)(
+        state.range.from, state.range.to, state.truncated);
+      var blob = new Blob(['﻿' + csv],
+                          { type: 'text/csv;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      exportStatus('Exported ' + items.length +
+                   (events ? ' events to ' : ' records to ') + name +
+                   (state.truncated ? ' — PARTIAL, the range was ' +
+                    'truncated at ' + L.MAX_ROWS + ' rows' : ''),
+                   state.truncated);
+    } catch (e) {
+      // A failed export must say so where the button is, not in the table:
+      // the rows are still good and wiping them would lose the query.
+      exportStatus('Export failed: ' + e.message, true);
+    }
+  }
+
+  Array.prototype.slice.call(
+    document.querySelectorAll('button[data-preset]')).forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = L.presetRange(b.getAttribute('data-preset'), Date.now());
+      if (!r) { return; }
+      el.from.value = toInput(r.from);
+      el.to.value = toInput(r.to);
+      search();
+    });
+  });
+
+  el.apply.addEventListener('click', search);
+  el.csv.addEventListener('click', exportCsv);
+  // Both selects re-render from rows already loaded. Neither re-queries:
+  // the derivation needs the whole logged set and it is already in hand, so
+  // switching view or group costs nothing and cannot disagree with itself.
+  el.view.addEventListener('change', function () {
+    state.page = 1;
+    syncControls();
+    if (state.range) { render(); }
+  });
+  el.group.addEventListener('change', function () {
+    state.page = 1;
+    if (state.range) { render(); }
+  });
+  el.size.addEventListener('change', function () {
+    state.page = 1;
+    if (state.range) { render(); }
+  });
+  el.prev.addEventListener('click', function () {
+    state.page -= 1; render();
+  });
+  el.next.addEventListener('click', function () {
+    state.page += 1; render();
+  });
+
+  var today = L.presetRange('today', Date.now());
+  el.from.value = toInput(today.from);
+  el.to.value = toInput(today.to);
+  search();
+}());
+</script>
+</body>
+</html>

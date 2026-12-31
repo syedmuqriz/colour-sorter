@@ -1,0 +1,43 @@
+# TIA Portal working directories - commit the .zap__ archive only
+*/System/
+*.tmp
+~$*
+Thumbs.db
+desktop.ini
+
+# FUXA runtime and its node modules - regenerable, never committed
+fuxa/runtime/
+fuxa/node_modules/
+fuxa/_screens/
+
+# Grafana: the binaries, its own database and the DAQ mirror are all
+# regenerable, and the mirror is a copy of evidence that lives elsewhere.
+# What IS committed: grafana.ini, provisioning/, dashboards/, the two start
+# scripts, make_dashboard.py and daq_mirror.py.
+grafana/dist/
+grafana/data/
+grafana/mirror/
+grafana/plugins/
+
+# Node-RED: the palette, the runtime's own bookkeeping and the DAQ store.
+# What IS committed: generate_flows.py, flows.json (its artefact),
+# test_flows.py, seed_from_fuxa.py, settings.js, package.json, the start
+# script and the README.
+nodered/node_modules/
+nodered/data/
+nodered/.config.*
+nodered/.sessions.json
+nodered/lib/
+nodered/package-lock.json
+nodered/__pycache__/
+
+# Never commit: FUXA user and API key databases, tool folders, backups.
+_appdata/
+.archify/
+.impeccable/
+__pycache__/
+*.backup*
+*.db
+*.db-shm
+*.db-wal
+*.fuxap.db

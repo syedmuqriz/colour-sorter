@@ -1,0 +1,15 @@
+{
+  "name": "fuxa",
+  "version": "1.0.0",
+  "description": "A browser-based SCADA for the colour sorting line, built on [FUXA](https://github.com/frangoteam/FUXA) and talking to the S7-1500 over S7comm (ISO-on-TCP, port 102).",
+  "main": "fake_plc.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "node-snap7": "^1.0.9"
+  }
+}

@@ -1,0 +1,17 @@
+# Loads every dashboard JSON in ../../dashboards. Provisioned dashboards are
+# re-read from disk on start and on an interval, so the board survives a
+# Grafana restart and a deleted grafana.db alike -- the JSON in the repo is
+# the definition, not whatever someone saved in the UI.
+apiVersion: 1
+
+providers:
+  - name: colour-sorter
+    orgId: 1
+    folder: Colour Sorter
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: D:\Project\colour-sorter\grafana\dashboards
+      foldersFromFilesStructure: false

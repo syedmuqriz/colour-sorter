@@ -1,0 +1,1701 @@
+{
+  "uid": "colour-sorter-analytics",
+  "title": "Colour Sorter | Production Analytics",
+  "description": "Historical analytics for the three-lane colour sorting line. Reads the store Node-RED writes; Node-RED is the SCADA and the only thing that talks to the PLC. Rows before 2026-10-16 were recorded by FUXA and seeded into the same table. NOT an OEE dashboard: Performance and Quality have no verified source on this line.",
+  "tags": [
+    "colour-sorter",
+    "production",
+    "node-red"
+  ],
+  "timezone": "browser",
+  "editable": false,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "10s",
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "1h"
+    ]
+  },
+  "panels": [
+    {
+      "id": 101,
+      "type": "row",
+      "title": "PRODUCTION KPI",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 102,
+      "type": "stat",
+      "title": "TOTAL TIME",
+      "description": "FUXA's elapsed-time accumulator (t_totalTimeMin), sampled every 60 s. It starts at zero when FUXA starts and is NOT a planned shift. Blank means no sample inside the last 5 minutes.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 4,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT CASE WHEN ($__to - ts) <= 300000 THEN value END AS \"Total time\"\nFROM samples WHERE tag = 'totalTimeMin' AND ts <= $__to\nORDER BY ts DESC LIMIT 1",
+          "rawQueryText": "SELECT CASE WHEN ($__to - ts) <= 300000 THEN value END AS \"Total time\"\nFROM samples WHERE tag = 'totalTimeMin' AND ts <= $__to\nORDER BY ts DESC LIMIT 1",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "m",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 103,
+      "type": "gauge",
+      "title": "AVAILABILITY",
+      "description": "t_uptimePct: run time over elapsed time since FUXA started. Not availability against a planned shift, and not an OEE factor on its own.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 1,
+        "w": 5,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT CASE WHEN ($__to - ts) <= 300000 THEN value END AS \"Availability\"\nFROM samples WHERE tag = 'uptimePct' AND ts <= $__to\nORDER BY ts DESC LIMIT 1",
+          "rawQueryText": "SELECT CASE WHEN ($__to - ts) <= 300000 THEN value END AS \"Availability\"\nFROM samples WHERE tag = 'uptimePct' AND ts <= $__to\nORDER BY ts DESC LIMIT 1",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true
+      }
+    },
+    {
+      "id": 104,
+      "type": "stat",
+      "title": "ACTUAL PRODUCTION RATE",
+      "description": "t_ratePerMin, the PLC's own figure from DB1.DBD82. KNOWN BAD: it read 0 through a 30 parts/min batch on 2026-10-15 and then held 34 for five hours after the line stopped. Compare it with the measured estimate in the trend below before believing it.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 1,
+        "w": 5,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT CASE WHEN ($__to - ts) <= 300000 THEN value END AS \"Rate\"\nFROM samples WHERE tag = 'ratePerMin' AND ts <= $__to\nORDER BY ts DESC LIMIT 1",
+          "rawQueryText": "SELECT CASE WHEN ($__to - ts) <= 300000 THEN value END AS \"Rate\"\nFROM samples WHERE tag = 'ratePerMin' AND ts <= $__to\nORDER BY ts DESC LIMIT 1",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "NO RECENT SAMPLE",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "suffix: parts/min",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 105,
+      "type": "stat",
+      "title": "MACHINE RUN TIME",
+      "description": "t_runTimeMin: FUXA's accumulation of the PLC run bit, sampled every tick. Resets with FUXA, like total time.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 1,
+        "w": 4,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT CASE WHEN ($__to - ts) <= 300000 THEN value END AS \"Run time\"\nFROM samples WHERE tag = 'runTimeMin' AND ts <= $__to\nORDER BY ts DESC LIMIT 1",
+          "rawQueryText": "SELECT CASE WHEN ($__to - ts) <= 300000 THEN value END AS \"Run time\"\nFROM samples WHERE tag = 'runTimeMin' AND ts <= $__to\nORDER BY ts DESC LIMIT 1",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "m",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 106,
+      "type": "stat",
+      "title": "NEWEST SAMPLE",
+      "description": "Seconds since the newest row in the mirror, whatever tag it came from. If this climbs, FUXA has stopped collecting or the PLC link is down -- the KPIs above go blank shortly after.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 1,
+        "w": 3,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT MAX(0, strftime('%s','now') * 1000 - MAX(ts)) / 1000.0 AS \"Age\" FROM samples",
+          "rawQueryText": "SELECT MAX(0, strftime('%s','now') * 1000 - MAX(ts)) / 1000.0 AS \"Age\" FROM samples",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 120
+              },
+              {
+                "color": "red",
+                "value": 600
+              }
+            ]
+          },
+          "unit": "s",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 107,
+      "type": "stat",
+      "title": "COLLECTOR AGE",
+      "description": "Seconds since Node-RED last wrote its heartbeat row, every 60 s. A dead collector looks exactly like an idle machine on every other panel, so it reports its own liveness here. Under FUXA this measured the mirror adapter instead -- same question, one hop shorter.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 21,
+        "y": 1,
+        "w": 3,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT MAX(0, strftime('%s','now') * 1000 - MAX(built_at)) / 1000.0 AS \"Age\" FROM build",
+          "rawQueryText": "SELECT MAX(0, strftime('%s','now') * 1000 - MAX(built_at)) / 1000.0 AS \"Age\" FROM build",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 90
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          },
+          "unit": "s",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 108,
+      "type": "row",
+      "title": "PRODUCTION TRENDS",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 109,
+      "type": "timeseries",
+      "title": "Availability trend",
+      "description": "Recorded every 60 s since 2026-10-16, when these three FUXA figures were first logged -- there is no availability history before that date because nothing recorded one. Gaps are gaps: nulls are not connected.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT ts / 1000.0 AS time, value AS \"Availability %\"\nFROM samples WHERE tag = 'uptimePct' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "rawQueryText": "SELECT ts / 1000.0 AS time, value AS \"Availability %\"\nFROM samples WHERE tag = 'uptimePct' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "queryType": "time series",
+          "timeColumns": [
+            "time"
+          ],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "pointSize": 5,
+            "lineInterpolation": "linear",
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 110,
+      "type": "timeseries",
+      "title": "Actual production rate: PLC figure vs measured",
+      "description": "Two rates, deliberately side by side. The PLC's own figure is the first series. The second is counted from totalCount -- the positive steps inside each minute -- and is an ESTIMATE: the store is polled at 500 ms and two parts in one poll arrive as one step of +2, so a minute with no recorded rows produces no point rather than a zero. Where the two disagree, the PLC figure is the one that has been wrong before.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 7,
+        "w": 9,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT ts / 1000.0 AS time, value AS \"PLC ratePerMin (DB1.DBD82)\"\nFROM samples WHERE tag = 'ratePerMin' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "rawQueryText": "SELECT ts / 1000.0 AS time, value AS \"PLC ratePerMin (DB1.DBD82)\"\nFROM samples WHERE tag = 'ratePerMin' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "queryType": "time series",
+          "timeColumns": [
+            "time"
+          ],
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH d AS (\n  SELECT ts, value - LAG(value) OVER (ORDER BY ts) AS dv\n  FROM samples WHERE tag = 'totalCount'\n    AND ts BETWEEN $__from AND $__to)\nSELECT CAST(ts / 60000 AS INT) * 60 AS time,\n       SUM(CASE WHEN dv > 0 THEN dv END)\n         AS \"Measured from totalCount (estimate)\"\nFROM d GROUP BY CAST(ts / 60000 AS INT) ORDER BY time",
+          "rawQueryText": "WITH d AS (\n  SELECT ts, value - LAG(value) OVER (ORDER BY ts) AS dv\n  FROM samples WHERE tag = 'totalCount'\n    AND ts BETWEEN $__from AND $__to)\nSELECT CAST(ts / 60000 AS INT) * 60 AS time,\n       SUM(CASE WHEN dv > 0 THEN dv END)\n         AS \"Measured from totalCount (estimate)\"\nFROM d GROUP BY CAST(ts / 60000 AS INT) ORDER BY time",
+          "queryType": "time series",
+          "timeColumns": [
+            "time"
+          ],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "pointSize": 5,
+            "lineInterpolation": "linear",
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "suffix: parts/min",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 111,
+      "type": "timeseries",
+      "title": "Run time vs total time",
+      "description": "Elapsed time since FUXA started against the run bit's own accumulation, and the difference between them. The difference is time the machine was NOT RUNNING. It is not fault downtime and it is not unplanned downtime -- nothing in this record says why the line was stopped. Both series reset to zero when FUXA restarts, which shows as a vertical drop.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 17,
+        "y": 7,
+        "w": 7,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH t AS (SELECT CAST(ts / 60000 AS INT) m, MAX(value) v\n           FROM samples WHERE tag = 'totalTimeMin'\n             AND ts BETWEEN $__from AND $__to GROUP BY 1),\n     r AS (SELECT CAST(ts / 60000 AS INT) m, MAX(value) v\n           FROM samples WHERE tag = 'runTimeMin'\n             AND ts BETWEEN $__from AND $__to GROUP BY 1)\nSELECT t.m * 60 AS time,\n       t.v AS \"Total time (min)\",\n       r.v AS \"Run time (min)\",\n       (t.v - r.v) AS \"Not running (min)\"\nFROM t JOIN r ON r.m = t.m ORDER BY time",
+          "rawQueryText": "WITH t AS (SELECT CAST(ts / 60000 AS INT) m, MAX(value) v\n           FROM samples WHERE tag = 'totalTimeMin'\n             AND ts BETWEEN $__from AND $__to GROUP BY 1),\n     r AS (SELECT CAST(ts / 60000 AS INT) m, MAX(value) v\n           FROM samples WHERE tag = 'runTimeMin'\n             AND ts BETWEEN $__from AND $__to GROUP BY 1)\nSELECT t.m * 60 AS time,\n       t.v AS \"Total time (min)\",\n       r.v AS \"Run time (min)\",\n       (t.v - r.v) AS \"Not running (min)\"\nFROM t JOIN r ON r.m = t.m ORDER BY time",
+          "queryType": "table",
+          "timeColumns": [
+            "time"
+          ],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "pointSize": 5,
+            "lineInterpolation": "linear",
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "m",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 112,
+      "type": "row",
+      "title": "PRODUCTION AND MACHINE ANALYSIS",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 113,
+      "type": "timeseries",
+      "title": "Production count by lane",
+      "description": "The three lane counters as recorded, on change. A drop to zero is a counter clear, not negative production. LANE 3 METAL means 'was not diverted' -- that lane has no pusher, so a vision misread lands there and nothing in the record separates the two.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT ts / 1000.0 AS time, value AS \"LANE 1 GREEN\"\nFROM samples WHERE tag = 'greenCount' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "rawQueryText": "SELECT ts / 1000.0 AS time, value AS \"LANE 1 GREEN\"\nFROM samples WHERE tag = 'greenCount' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "queryType": "time series",
+          "timeColumns": [
+            "time"
+          ],
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT ts / 1000.0 AS time, value AS \"LANE 2 BLUE\"\nFROM samples WHERE tag = 'blueCount' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "rawQueryText": "SELECT ts / 1000.0 AS time, value AS \"LANE 2 BLUE\"\nFROM samples WHERE tag = 'blueCount' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "queryType": "time series",
+          "timeColumns": [
+            "time"
+          ],
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT ts / 1000.0 AS time, value AS \"LANE 3 METAL\"\nFROM samples WHERE tag = 'metalCount' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "rawQueryText": "SELECT ts / 1000.0 AS time, value AS \"LANE 3 METAL\"\nFROM samples WHERE tag = 'metalCount' AND ts BETWEEN $__from AND $__to\nORDER BY ts",
+          "queryType": "time series",
+          "timeColumns": [
+            "time"
+          ],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "pointSize": 5,
+            "lineInterpolation": "linear",
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "LANE 1 GREEN"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "LANE 2 BLUE"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "LANE 3 METAL"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 114,
+      "type": "table",
+      "title": "Batch target progress",
+      "description": "Completed against the target THAT APPLIED WHEN THE BATCH STARTED, read from the recorded targetCount at the last counter clear, with the live target shown beside it. The two are not the same fact: on 2026-10-15 a batch starved at 24 blue against a target of 25, the target was then lowered to 20 with the line already stopped, and sortingDone went true in that same poll. A live comparison said the batch was met. It was not. Where the two columns differ, the target moved during or after the run and no completion figure here is a statement about the batch as it was started.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 16,
+        "w": 9,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH\n  resets AS (\n    SELECT ts, value - LAG(value) OVER (ORDER BY ts) AS dv\n    FROM samples WHERE tag = 'totalCount' AND ts <= $__to),\n  batch AS (\n    SELECT COALESCE(MAX(ts), 0) AS ts FROM resets WHERE dv < 0)\n,\nlast_of AS (\n    SELECT s.tag, s.value, s.ts FROM samples s\n    WHERE s.tag IN ('greenCount','blueCount','metalCount','totalCount',\n                    'targetCount','runTimeMin','totalTimeMin')\n      AND s.ts = (SELECT MAX(x.ts) FROM samples x\n                  WHERE x.tag = s.tag AND x.ts <= $__to)),\n  tgt_start AS (\n    SELECT value FROM samples, batch\n    WHERE tag = 'targetCount' AND samples.ts <= batch.ts\n    ORDER BY samples.ts DESC LIMIT 1),\n  tgt_now AS (SELECT value FROM last_of WHERE tag='targetCount')\nSELECT CASE l.tag WHEN 'greenCount' THEN 'LANE 1 GREEN'\n                  WHEN 'blueCount'  THEN 'LANE 2 BLUE'\n                  ELSE 'LANE 3 METAL' END AS \"Lane\",\n       l.value AS \"Completed\",\n       (SELECT value FROM tgt_start) AS \"Target at start\",\n       (SELECT value FROM tgt_now) AS \"Target now\",\n       CASE WHEN (SELECT value FROM tgt_start) > 0\n            THEN ROUND(l.value * 100.0 /\n                       (SELECT value FROM tgt_start), 1) END\n         AS \"Completion %\",\n       CASE WHEN (SELECT value FROM tgt_start) IS NOT NULL\n            THEN (SELECT value FROM tgt_start) - l.value END\n         AS \"Gap\"\nFROM last_of l\nWHERE l.tag IN ('greenCount','blueCount','metalCount')\nORDER BY l.tag",
+          "rawQueryText": "WITH\n  resets AS (\n    SELECT ts, value - LAG(value) OVER (ORDER BY ts) AS dv\n    FROM samples WHERE tag = 'totalCount' AND ts <= $__to),\n  batch AS (\n    SELECT COALESCE(MAX(ts), 0) AS ts FROM resets WHERE dv < 0)\n,\nlast_of AS (\n    SELECT s.tag, s.value, s.ts FROM samples s\n    WHERE s.tag IN ('greenCount','blueCount','metalCount','totalCount',\n                    'targetCount','runTimeMin','totalTimeMin')\n      AND s.ts = (SELECT MAX(x.ts) FROM samples x\n                  WHERE x.tag = s.tag AND x.ts <= $__to)),\n  tgt_start AS (\n    SELECT value FROM samples, batch\n    WHERE tag = 'targetCount' AND samples.ts <= batch.ts\n    ORDER BY samples.ts DESC LIMIT 1),\n  tgt_now AS (SELECT value FROM last_of WHERE tag='targetCount')\nSELECT CASE l.tag WHEN 'greenCount' THEN 'LANE 1 GREEN'\n                  WHEN 'blueCount'  THEN 'LANE 2 BLUE'\n                  ELSE 'LANE 3 METAL' END AS \"Lane\",\n       l.value AS \"Completed\",\n       (SELECT value FROM tgt_start) AS \"Target at start\",\n       (SELECT value FROM tgt_now) AS \"Target now\",\n       CASE WHEN (SELECT value FROM tgt_start) > 0\n            THEN ROUND(l.value * 100.0 /\n                       (SELECT value FROM tgt_start), 1) END\n         AS \"Completion %\",\n       CASE WHEN (SELECT value FROM tgt_start) IS NOT NULL\n            THEN (SELECT value FROM tgt_start) - l.value END\n         AS \"Gap\"\nFROM last_of l\nWHERE l.tag IN ('greenCount','blueCount','metalCount')\nORDER BY l.tag",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Lane"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Completed"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Target at start"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Target now"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Completion %"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Gap"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 115,
+      "type": "state-timeline",
+      "title": "Machine status timeline",
+      "description": "machineStatus as recorded, on change. The mapping is the one the SCADA views draw: 0 IDLE, 1 RUNNING, 2 FAULT, 3 E-STOP, 4 UNKNOWN. Nothing here is inferred -- a zero production rate is NOT read as a fault. Because the tag is logged on change, a period when FUXA was not collecting is drawn as a continuation of the last state; check the collector heartbeat below before reading a long bar as a long state.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 17,
+        "y": 16,
+        "w": 7,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT ts / 1000.0 AS time, CASE CAST(value AS INT) WHEN 0 THEN 'IDLE' WHEN 1 THEN 'RUNNING' WHEN 2 THEN 'FAULT' WHEN 3 THEN 'E-STOP' ELSE 'UNKNOWN' END AS \"Machine state\"\nFROM samples WHERE tag = 'machineStatus'\n  AND ts BETWEEN $__from AND $__to ORDER BY ts",
+          "rawQueryText": "SELECT ts / 1000.0 AS time, CASE CAST(value AS INT) WHEN 0 THEN 'IDLE' WHEN 1 THEN 'RUNNING' WHEN 2 THEN 'FAULT' WHEN 3 THEN 'E-STOP' ELSE 'UNKNOWN' END AS \"Machine state\"\nFROM samples WHERE tag = 'machineStatus'\n  AND ts BETWEEN $__from AND $__to ORDER BY ts",
+          "queryType": "table",
+          "timeColumns": [
+            "time"
+          ],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "RUNNING": {
+                  "color": "green",
+                  "index": 0
+                },
+                "IDLE": {
+                  "color": "blue",
+                  "index": 1
+                },
+                "FAULT": {
+                  "color": "red",
+                  "index": 2
+                },
+                "E-STOP": {
+                  "color": "dark-red",
+                  "index": 3
+                },
+                "UNKNOWN": {
+                  "color": "orange",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "left",
+        "rowHeight": 0.9,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 116,
+      "type": "row",
+      "title": "DERIVED METRICS  (computed here, not measured by the PLC)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 117,
+      "type": "stat",
+      "title": "IDLE TIME",
+      "description": "Total time minus run time. Time the machine was NOT RUNNING -- not fault downtime, and not unplanned downtime. Nothing recorded says why it was stopped.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH last_of AS (\n    SELECT s.tag, s.value, s.ts FROM samples s\n    WHERE s.tag IN ('greenCount','blueCount','metalCount','totalCount',\n                    'targetCount','runTimeMin','totalTimeMin')\n      AND s.ts = (SELECT MAX(x.ts) FROM samples x\n                  WHERE x.tag = s.tag AND x.ts <= $__to))\nSELECT ROUND(tot - run, 1) AS \"Idle\"\nFROM (SELECT\n        (SELECT value FROM last_of WHERE tag='totalTimeMin') AS tot,\n        (SELECT value FROM last_of WHERE tag='runTimeMin')   AS run,\n        (SELECT value FROM last_of WHERE tag='totalCount')   AS made)",
+          "rawQueryText": "WITH last_of AS (\n    SELECT s.tag, s.value, s.ts FROM samples s\n    WHERE s.tag IN ('greenCount','blueCount','metalCount','totalCount',\n                    'targetCount','runTimeMin','totalTimeMin')\n      AND s.ts = (SELECT MAX(x.ts) FROM samples x\n                  WHERE x.tag = s.tag AND x.ts <= $__to))\nSELECT ROUND(tot - run, 1) AS \"Idle\"\nFROM (SELECT\n        (SELECT value FROM last_of WHERE tag='totalTimeMin') AS tot,\n        (SELECT value FROM last_of WHERE tag='runTimeMin')   AS run,\n        (SELECT value FROM last_of WHERE tag='totalCount')   AS made)",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "m",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 118,
+      "type": "stat",
+      "title": "RUNTIME RATIO",
+      "description": "Run time / total time. Blank rather than zero when total time is zero, which is the case for the first minute after a FUXA restart.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 25,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH last_of AS (\n    SELECT s.tag, s.value, s.ts FROM samples s\n    WHERE s.tag IN ('greenCount','blueCount','metalCount','totalCount',\n                    'targetCount','runTimeMin','totalTimeMin')\n      AND s.ts = (SELECT MAX(x.ts) FROM samples x\n                  WHERE x.tag = s.tag AND x.ts <= $__to))\nSELECT ROUND(run * 100.0 / NULLIF(tot, 0), 1) AS \"Runtime ratio\"\nFROM (SELECT\n        (SELECT value FROM last_of WHERE tag='totalTimeMin') AS tot,\n        (SELECT value FROM last_of WHERE tag='runTimeMin')   AS run,\n        (SELECT value FROM last_of WHERE tag='totalCount')   AS made)",
+          "rawQueryText": "WITH last_of AS (\n    SELECT s.tag, s.value, s.ts FROM samples s\n    WHERE s.tag IN ('greenCount','blueCount','metalCount','totalCount',\n                    'targetCount','runTimeMin','totalTimeMin')\n      AND s.ts = (SELECT MAX(x.ts) FROM samples x\n                  WHERE x.tag = s.tag AND x.ts <= $__to))\nSELECT ROUND(run * 100.0 / NULLIF(tot, 0), 1) AS \"Runtime ratio\"\nFROM (SELECT\n        (SELECT value FROM last_of WHERE tag='totalTimeMin') AS tot,\n        (SELECT value FROM last_of WHERE tag='runTimeMin')   AS run,\n        (SELECT value FROM last_of WHERE tag='totalCount')   AS made)",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 119,
+      "type": "stat",
+      "title": "DOWNTIME RATIO",
+      "description": "The complement of the runtime ratio. 'Downtime' here means not running, by the same caveat as IDLE TIME.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 25,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH last_of AS (\n    SELECT s.tag, s.value, s.ts FROM samples s\n    WHERE s.tag IN ('greenCount','blueCount','metalCount','totalCount',\n                    'targetCount','runTimeMin','totalTimeMin')\n      AND s.ts = (SELECT MAX(x.ts) FROM samples x\n                  WHERE x.tag = s.tag AND x.ts <= $__to))\nSELECT ROUND((tot - run) * 100.0 / NULLIF(tot, 0), 1) AS \"Downtime ratio\"\nFROM (SELECT\n        (SELECT value FROM last_of WHERE tag='totalTimeMin') AS tot,\n        (SELECT value FROM last_of WHERE tag='runTimeMin')   AS run,\n        (SELECT value FROM last_of WHERE tag='totalCount')   AS made)",
+          "rawQueryText": "WITH last_of AS (\n    SELECT s.tag, s.value, s.ts FROM samples s\n    WHERE s.tag IN ('greenCount','blueCount','metalCount','totalCount',\n                    'targetCount','runTimeMin','totalTimeMin')\n      AND s.ts = (SELECT MAX(x.ts) FROM samples x\n                  WHERE x.tag = s.tag AND x.ts <= $__to))\nSELECT ROUND((tot - run) * 100.0 / NULLIF(tot, 0), 1) AS \"Downtime ratio\"\nFROM (SELECT\n        (SELECT value FROM last_of WHERE tag='totalTimeMin') AS tot,\n        (SELECT value FROM last_of WHERE tag='runTimeMin')   AS run,\n        (SELECT value FROM last_of WHERE tag='totalCount')   AS made)",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 120,
+      "type": "stat",
+      "title": "BATCH COMPLETION",
+      "description": "Parts made in the current batch against three lanes' worth of the target that applied when the batch started. Blank when no target was recorded before the batch began -- which is the honest answer for every batch run before targetCount was logged on 2026-10-15.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH\n  resets AS (\n    SELECT ts, value - LAG(value) OVER (ORDER BY ts) AS dv\n    FROM samples WHERE tag = 'totalCount' AND ts <= $__to),\n  batch AS (\n    SELECT COALESCE(MAX(ts), 0) AS ts FROM resets WHERE dv < 0)\n,\n  tgt_start AS (\n    SELECT value FROM samples, batch\n    WHERE tag = 'targetCount' AND samples.ts <= batch.ts\n    ORDER BY samples.ts DESC LIMIT 1),\n  made AS (SELECT value FROM samples WHERE tag='totalCount'\n           AND ts <= $__to ORDER BY ts DESC LIMIT 1)\nSELECT ROUND((SELECT value FROM made) * 100.0 /\n             NULLIF((SELECT value FROM tgt_start) * 3, 0), 1)\n       AS \"Batch completion\"",
+          "rawQueryText": "WITH\n  resets AS (\n    SELECT ts, value - LAG(value) OVER (ORDER BY ts) AS dv\n    FROM samples WHERE tag = 'totalCount' AND ts <= $__to),\n  batch AS (\n    SELECT COALESCE(MAX(ts), 0) AS ts FROM resets WHERE dv < 0)\n,\n  tgt_start AS (\n    SELECT value FROM samples, batch\n    WHERE tag = 'targetCount' AND samples.ts <= batch.ts\n    ORDER BY samples.ts DESC LIMIT 1),\n  made AS (SELECT value FROM samples WHERE tag='totalCount'\n           AND ts <= $__to ORDER BY ts DESC LIMIT 1)\nSELECT ROUND((SELECT value FROM made) * 100.0 /\n             NULLIF((SELECT value FROM tgt_start) * 3, 0), 1)\n       AS \"Batch completion\"",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 121,
+      "type": "stat",
+      "title": "TARGET GAP",
+      "description": "Three lanes' worth of the batch-start target, minus what has been made. Negative means the line made more than the target it started with.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 25,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH\n  resets AS (\n    SELECT ts, value - LAG(value) OVER (ORDER BY ts) AS dv\n    FROM samples WHERE tag = 'totalCount' AND ts <= $__to),\n  batch AS (\n    SELECT COALESCE(MAX(ts), 0) AS ts FROM resets WHERE dv < 0)\n,\n  tgt_start AS (\n    SELECT value FROM samples, batch\n    WHERE tag = 'targetCount' AND samples.ts <= batch.ts\n    ORDER BY samples.ts DESC LIMIT 1),\n  made AS (SELECT value FROM samples WHERE tag='totalCount'\n           AND ts <= $__to ORDER BY ts DESC LIMIT 1)\nSELECT (SELECT value FROM tgt_start) * 3 -\n       (SELECT value FROM made) AS \"Parts remaining\"",
+          "rawQueryText": "WITH\n  resets AS (\n    SELECT ts, value - LAG(value) OVER (ORDER BY ts) AS dv\n    FROM samples WHERE tag = 'totalCount' AND ts <= $__to),\n  batch AS (\n    SELECT COALESCE(MAX(ts), 0) AS ts FROM resets WHERE dv < 0)\n,\n  tgt_start AS (\n    SELECT value FROM samples, batch\n    WHERE tag = 'targetCount' AND samples.ts <= batch.ts\n    ORDER BY samples.ts DESC LIMIT 1),\n  made AS (SELECT value FROM samples WHERE tag='totalCount'\n           AND ts <= $__to ORDER BY ts DESC LIMIT 1)\nSELECT (SELECT value FROM tgt_start) * 3 -\n       (SELECT value FROM made) AS \"Parts remaining\"",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 122,
+      "type": "stat",
+      "title": "AVG CYCLE TIME (EST.)",
+      "description": "Minutes of run time in this window, times 60, over the parts counted in the same window. An ESTIMATE of seconds per part across the window, not a measured cycle: it says nothing about the time any individual part took, and a window that spans a FUXA restart understates the run time because the accumulator went back to zero inside it.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 25,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH r AS (\n  SELECT MAX(value) - MIN(value) AS run_min FROM samples\n  WHERE tag = 'runTimeMin' AND ts BETWEEN $__from AND $__to),\n  d AS (\n    SELECT value - LAG(value) OVER (ORDER BY ts) AS dv\n    FROM samples WHERE tag = 'totalCount'\n      AND ts BETWEEN $__from AND $__to),\n  p AS (SELECT SUM(CASE WHEN dv > 0 THEN dv END) AS parts FROM d)\nSELECT ROUND((SELECT run_min FROM r) * 60.0 /\n             NULLIF((SELECT parts FROM p), 0), 2) AS \"Cycle time\"",
+          "rawQueryText": "WITH r AS (\n  SELECT MAX(value) - MIN(value) AS run_min FROM samples\n  WHERE tag = 'runTimeMin' AND ts BETWEEN $__from AND $__to),\n  d AS (\n    SELECT value - LAG(value) OVER (ORDER BY ts) AS dv\n    FROM samples WHERE tag = 'totalCount'\n      AND ts BETWEEN $__from AND $__to),\n  p AS (SELECT SUM(CASE WHEN dv > 0 THEN dv END) AS parts FROM d)\nSELECT ROUND((SELECT run_min FROM r) * 60.0 /\n             NULLIF((SELECT parts FROM p), 0), 2) AS \"Cycle time\"",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 123,
+      "type": "row",
+      "title": "HISTORICAL DIAGNOSTICS",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 124,
+      "type": "timeseries",
+      "title": "Collector heartbeat (gaps are collection gaps)",
+      "description": "ratePerMin is sampled every 60 s, so one point per minute means FUXA was collecting and the PLC link was up. A gap means the collector was absent -- it does NOT mean the machine was idle. This is the panel that tells you whether to trust a flat line anywhere else on this board.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT CAST(ts / 60000 AS INT) * 60 AS time,\n       COUNT(*) AS \"ratePerMin samples in the minute\"\nFROM samples WHERE tag = 'ratePerMin'\n  AND ts BETWEEN $__from AND $__to\nGROUP BY CAST(ts / 60000 AS INT) ORDER BY time",
+          "rawQueryText": "SELECT CAST(ts / 60000 AS INT) * 60 AS time,\n       COUNT(*) AS \"ratePerMin samples in the minute\"\nFROM samples WHERE tag = 'ratePerMin'\n  AND ts BETWEEN $__from AND $__to\nGROUP BY CAST(ts / 60000 AS INT) ORDER BY time",
+          "queryType": "time series",
+          "timeColumns": [
+            "time"
+          ],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 125,
+      "type": "histogram",
+      "title": "Recorded rate distribution",
+      "description": "Every recorded value of the PLC's rate in the window. The tall bar at a single value is the defect, not the process: a rate that freezes reports the same number for hours.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "SELECT value AS \"ratePerMin\" FROM samples\nWHERE tag = 'ratePerMin' AND ts BETWEEN $__from AND $__to",
+          "rawQueryText": "SELECT value AS \"ratePerMin\" FROM samples\nWHERE tag = 'ratePerMin' AND ts BETWEEN $__from AND $__to",
+          "queryType": "table",
+          "timeColumns": [],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "suffix: parts/min",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "bucketOffset": 0,
+        "combine": false,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        }
+      }
+    },
+    {
+      "id": 126,
+      "type": "table",
+      "title": "Counter clears (batch boundaries as recorded)",
+      "description": "Every decrease in totalCount in the window: a counter clear, which is the only batch boundary this record has. The duration column is the gap between consecutive clears, so it includes whatever idle time sat between batches -- it is not a measured batch run time, and the first row of any window has no previous clear to measure from.",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "daq_mirror"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "daq_mirror"
+          },
+          "queryText": "WITH d AS (\n  SELECT ts, value, LAG(value) OVER (ORDER BY ts) AS pv\n  FROM samples WHERE tag = 'totalCount'\n    AND ts BETWEEN $__from AND $__to),\n  clears AS (\n    SELECT ts, pv FROM d WHERE pv IS NOT NULL AND value < pv),\n  gaps AS (\n    SELECT ts, pv,\n           (ts - LAG(ts) OVER (ORDER BY ts)) / 60000.0 AS gap\n    FROM clears)\nSELECT ts / 1000.0 AS \"Cleared at\",\n       pv AS \"Parts in the batch before the clear\",\n       ROUND(gap, 1) AS \"Minutes since the previous clear\"\nFROM gaps WHERE gap IS NOT NULL ORDER BY ts DESC",
+          "rawQueryText": "WITH d AS (\n  SELECT ts, value, LAG(value) OVER (ORDER BY ts) AS pv\n  FROM samples WHERE tag = 'totalCount'\n    AND ts BETWEEN $__from AND $__to),\n  clears AS (\n    SELECT ts, pv FROM d WHERE pv IS NOT NULL AND value < pv),\n  gaps AS (\n    SELECT ts, pv,\n           (ts - LAG(ts) OVER (ORDER BY ts)) / 60000.0 AS gap\n    FROM clears)\nSELECT ts / 1000.0 AS \"Cleared at\",\n       pv AS \"Parts in the batch before the clear\",\n       ROUND(gap, 1) AS \"Minutes since the previous clear\"\nFROM gaps WHERE gap IS NOT NULL ORDER BY ts DESC",
+          "queryType": "time series",
+          "timeColumns": [
+            "Cleared at"
+          ],
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    }
+  ],
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "NODE-RED SCADA",
+      "type": "link",
+      "icon": "external link",
+      "url": "http://127.0.0.1:1880/ui/",
+      "targetBlank": true,
+      "tooltip": "The SCADA this data comes from",
+      "tags": [],
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": false
+    }
+  ]
+}

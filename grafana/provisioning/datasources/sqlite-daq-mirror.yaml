@@ -1,0 +1,51 @@
+# The analytics layer's only data source.
+#
+# Until 2026-10-16 this was a read-only MIRROR of FUXA's DAQ stores, built by
+# ../daq_mirror.py. The mirror existed because FUXA's own storage made a
+# direct read impossible: tag names lived in a second database that would
+# need an ATTACH, the history was twenty-odd rotated files whose names
+# change, and the live file was being written while Grafana read it.
+#
+# Node-RED replaced FUXA as the SCADA on 2026-10-16 and none of those three
+# properties survived the change. It writes one file, with tag names in the
+# rows, in exactly the schema the mirror used to produce -- so the adapter
+# has nothing left to do and the dashboard reads the collector's own store.
+# The uid is unchanged so every panel keeps working untouched.
+#
+# The mirror file itself is NOT deleted and NOT read any more. The FUXA
+# history it held was copied once into this store by
+# ../../nodered/seed_from_fuxa.py, so the record from 13-16 October 2026 --
+# the three noon batches the snapshot correction was validated against --
+# is still in every query that reaches back that far.
+#
+# No credentials: SQLite has none, so nothing here is a secret.
+apiVersion: 1
+
+# The datasource kept its uid across the changeover but not its name, and
+# Grafana provisions by name: it tried to insert a second datasource under
+# a uid that already existed and refused to start at all --
+# "Datasource provisioning error: data source with the same uid already
+# exists", with the whole provisioning module failing, not just this file.
+# Naming the old one here removes it first. It stays until every machine
+# that ran the FUXA-era board has started once.
+deleteDatasources:
+  - name: DAQ Mirror (SQLite)
+    orgId: 1
+
+datasources:
+  - name: Colour Sorter DAQ (SQLite)
+    uid: daq_mirror
+    type: frser-sqlite-datasource
+    access: proxy
+    isDefault: true
+    editable: false
+    jsonData:
+      path: D:\Project\colour-sorter\nodered\data\colour_sorter.db
+      # query_only: the driver itself refuses to write. A dashboard has no
+      # business writing to the collector's store -- and unlike the mirror,
+      # this file is no longer disposable.
+      # busy_timeout: wait for Node-RED's (very short) insert instead of
+      # failing the panel. SQLITE_BUSY is what half the board showed before
+      # the mirror adapter stopped rebuilding itself every pass.
+      pathOptions: "_pragma=query_only(1)&_pragma=busy_timeout(5000)"
+      attachLimit: 0
